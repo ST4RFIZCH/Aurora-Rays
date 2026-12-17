@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aurora Rays</title>
+<meta name="claude:search" content="A fullscreen ambient wallpaper of a starry winter night sky: a glowing green aurora slowly waves overhead while big, soft, out-of-focus snowflakes fall in several depth levels and drift sideways at random. Viewers can go fullscreen and adjust the aurora, snow, stars and colours. Works as a Wallpaper Engine web wallpaper or a holiday screensaver.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#030a17;overflow:hidden}
+body{font:14px/1.4 Inter,system-ui,sans-serif;color:#e6f3f1}
+body.idle{cursor:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#panel{position:fixed;right:16px;bottom:16px;width:min(340px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow-y:auto;padding:16px;border-radius:14px;
+  background:rgba(5,18,30,.66);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.09);transition:opacity .5s,transform .5s}
+body.idle #panel,body.hidden #panel{opacity:0;transform:translateY(8px);pointer-events:none}
+body.we #panel{display:none}
+body.we{cursor:auto}
+.row{display:grid;grid-template-columns:8.5em minmax(0,1fr) 2.6em;align-items:center;gap:8px;margin:0}
+.row label{font-size:13px;opacity:.88}
+.row output{font-size:13px;text-align:right;opacity:.65;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#35d89a;height:24px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 2px}
+.cols label{font-size:13px;display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:6px;align-items:center;cursor:pointer}
+input[type=color]{width:100%;height:26px;padding:0;border:1px solid rgba(255,255,255,.2);border-radius:8px;background:none;cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:2px}input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
+.btns{display:flex;gap:8px;margin-top:12px}
+button{flex:1;white-space:nowrap;padding:0 12px;min-height:40px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:inherit;font:inherit;cursor:pointer}
+button:hover{background:rgba(255,255,255,.13)}
+button:focus-visible,input:focus-visible{outline:2px solid #7df0c4;outline-offset:2px}
+.hint{margin:10px 0 0;font-size:12px;white-space:nowrap;opacity:.6;text-align:center}
+#err{position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center}
+#err[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){#panel{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<p id="err" hidden>This wallpaper needs WebGL 2, which is not available here.</p>
+<div id="panel" role="region" aria-label="Controls">
+  <div id="sliders"></div>
+  <div class="cols">
+    <label>Aurora Color<input type="color" id="c-colmain"></label>
+    <label>Upper Color<input type="color" id="c-coltop"></label>
+    <label>Multi Middle<input type="color" id="c-colmid"></label>
+    <label>Multi Top<input type="color" id="c-colhigh"></label>
+    <label>Sky Color<input type="color" id="c-colsky"></label>
+    <label>Vignette Color<input type="color" id="c-colvig"></label>
+  </div>
+  <div class="btns">
+    <button id="fs" type="button">Fullscreen</button>
+    <button id="sky" type="button">New Sky</button>
+    <button id="reset" type="button">Default</button>
+  </div>
+  <p class="hint">F: Fullscreen · H: Show/Hide Controls · Space: Pause</p>
+</div>
+<script>
+{
+// ============================================================ SETTINGS
+// The same keys are used by project.json, so Wallpaper Engine shows the same sliders.
+const DEFS=[ // key, label, min, max, default
+  ['quality','Aurora Detail',1,5,5],
+  ['aurora','Aurora Brightness',0,200,100],
+  ['auroraspeed','Aurora Speed',0,300,100],
+  ['rays','Aurora Rays',0,100,50],
+  ['streaks','Aurora Streaks',0,100,70],
+  ['fine','Streak Fineness',0,100,50],
+  ['length','Streak Length',30,200,100],
+  ['multi','Multicolor Strength',0,100,80],
+  ['chance','Multicolor Chance',0,100,30],
+  ['snow','Snow Amount',0,300,100],
+  ['flakesize','Flake Size',5,250,50],
+  ['blur','Flake Blur',0,100,55],
+  ['flakebright','Flake Brightness',0,200,100],
+  ['fall','Fall Speed',0,300,100],
+  ['drift','Sideways Drift',0,300,100],
+  ['stars','Stars Amount',0,200,100],
+  ['starbright','Stars Brightness',0,300,100],
+  ['twinkle','Stars Twinkle',0,100,50],
+  ['grain','Grain',0,100,5],
+  ['grainsize','Grain Size',1,4,2],
+  ['vignette','Vignette',0,100,50],
+];
+const COLS={colmain:'#14e08a',coltop:'#2a7fd0',colsky:'#06284a',colvig:'#040f2b',colmid:'#1f86d6',colhigh:'#8a3fd6'};
+const S={...COLS}; DEFS.forEach(([k,,,,d])=>S[k]=d);
+const $=id=>document.getElementById(id);
+let IN_WE='wallpaperRegisterAudioListener' in window;      // true inside Wallpaper Engine
+const reduced=!IN_WE&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+const KEY='aurora-snow-settings';
+const slow=()=>{if(reduced){S.auroraspeed=40;S.fall=40;S.drift=40}};
+slow();
+if(!IN_WE)try{
+  const v=JSON.parse(localStorage.getItem(KEY)||'{}');
+  DEFS.forEach(([k,,a,b])=>{if(typeof v[k]==='number')S[k]=Math.min(b,Math.max(a,v[k]))});
+  for(const k in COLS)if(/^#[0-9a-f]{6}$/i.test(v[k]||''))S[k]=v[k];
+}catch(e){}
+const save=()=>{if(!IN_WE)try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const rgb=h=>[1,3,5].map(i=>Math.pow(parseInt(h.slice(i,i+2),16)/255,2.2));   // sRGB -> linear
+
+// ============================================================ WEBGL
+const cv=$('c');
+const gl=cv.getContext('webgl2',{alpha:false,antialias:false,depth:false,powerPreference:'low-power'});
+if(!gl){$('err').hidden=false;throw new Error('WebGL 2 missing')}
+// after a driver reset or standby the context is lost: simply start over
+cv.addEventListener('webglcontextlost',e=>e.preventDefault());
+cv.addEventListener('webglcontextrestored',()=>location.reload());
+
+function program(vs,fs){
+  const p=gl.createProgram();
+  [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]].forEach(([t,s])=>{
+    const o=gl.createShader(t);gl.shaderSource(o,'#version 300 es\nprecision highp float;precision highp int;\n'+s);gl.compileShader(o);
+    if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));
+    gl.attachShader(p,o)});
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+  const u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+  for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i);u[a.name]=gl.getUniformLocation(p,a.name)}
+  return {p,u};
+}
+const FSQ=`out vec2 v;void main(){v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2.-1.,0,1);}`;
+const DITHER=`float dith(){vec2 q=gl_FragCoord.xy;return fract(52.9829189*fract(dot(q,vec2(.06711056,.00583715))))-.5;}`;
+
+// ---------- aurora: light curtains in a horizontal world, seen from the ground.
+// Each ray is sampled at rising altitudes, so perspective, folds and vertical rays come for free.
+const pAurora=program(FSQ,`
+in vec2 v;out vec4 o;
+uniform float asp,amt,rays,streaks,fine;uniform vec4 T;uniform vec3 cA,cB,cM,cT;uniform float len,multi,jit,q8;uniform vec4 D;uniform int steps;uniform sampler2D N;
+${DITHER}
+float n2(vec2 p){vec2 f=fract(p);vec4 q=texelFetch(N,ivec2(floor(p))&255,0);f=f*f*f*(f*(f*6.-15.)+10.);
+  return mix(mix(q.r,q.g,f.x),mix(q.b,q.a,f.x),f.y);}                // N holds the 4 corners of each cell
+// fine streaks: the band is split into thin folded sheets of light, each with its own narrow rays.
+// Thin sheets are what keeps them crisp: a ray of sight crosses each one at a single spot.
+float streak(float a,float d,float seed,float h,out float st,out float lo){
+  float bend=(n2(vec2(a*1.7-T.z,seed+51.))-.5)*.26+(n2(vec2(a*5.+T.w,seed+57.))-.5)*.06;
+  float q=(d+bend)*mix(4.2,6.2,fine),id=floor(q),e=fract(q)-.5,f=mix(7.,60.,fine);
+  float th=mix(16.,52.,fine)/(1.+3.*max(h,0.));                   // sheets get more diffuse with altitude
+  float on=n2(vec2(a*.9+T.y,id*9.+seed));                         // sheets come and go along the band
+  st=mix(n2(vec2(a*f+T.w,id*17.+seed)),n2(vec2(a*f*2.4-T.w,id*31.+seed+5.)),.38);
+  st=smoothstep(.25,.88,st);
+  lo=n2(vec2(a*f*.3-T.z,id*23.+seed))-.5;                         // rays sit at slightly different heights
+  return exp(-e*e*th)*sqrt(th/20.)*(.16+st*st*1.9)*(.15+on*on*2.4);
+}
+// one curtain. a = along the band, c = across it
+float band(float a,float c,float seed,float w,float soft,out float ray,out float dd){
+  float m=(n2(vec2(a*.36+T.x,seed))-.5)*1.15+(n2(vec2(a*.95-T.y,seed+7.))-.5)*.42+(n2(vec2(a*2.6+T.z,seed+13.))-.5)*.10;
+  float d=c-m;dd=d;
+  float s=exp(-d*d/(w*w*(d>0.?soft:.45)));                          // one crisp edge, one soft edge
+  ray=0.;if(s<.004)return 0.;                                       // empty sky: skip the rest
+  ray=mix(n2(vec2(a*4.2+T.z,d*5.+seed+T.y)),n2(vec2(a*11.-T.w,d*12.+seed+29.)),.42);   // patchy both ways: streaks only come from altitude
+  ray=mix(.55,ray,1./(1.+a*a*.10));                                 // calmer towards the horizon
+  float pulse=.35+1.05*n2(vec2(a*.6-T.y,seed+41.));
+  return s*pulse;
+}
+void main(){
+  vec2 q=(v-.5)*vec2(asp,1.);
+  const float F=.78;                                             // wide lens, looking up
+  vec3 r=normalize(vec3(q.x*D.w,q.y,F));
+  float cp=cos(.66),sp=sin(.66);
+  r=vec3(r.x,r.y*cp+r.z*sp,-r.y*sp+r.z*cp);
+  vec3 sum=vec3(0);
+  float up=max(r.y,.03),j=fract(dith()+.5+jit);
+  vec2 dir=D.xy,nor=vec2(dir.y,-dir.x);                          // D: direction, distance, left/right mirror
+  float inv=1./float(steps),a0=1.-.36*len,R=1.5+.5*len+.45*multi-a0+.6;   // altitude range; 1 = lower rim of the curtain
+  for(int i=0;i<steps;i++){
+    float k=(float(i)+j)*inv;
+    float alt=a0+R*(.34*k+.66*k*k),dh=R*(.34+1.32*k)*inv,h=alt-1.,hp=max(h,0.);
+    vec2 p=r.xz*(alt/up);
+    float a=dot(p,dir),c=dot(p,nor),ra,rb,da,db,s1,s2,l1,l2;
+    float far=smoothstep(1.,.6,k)/(1.+a*a*.012);
+    float d1=band(a,c+D.z,3.,.27,1.9,ra,da);
+    float d2=band(a*.9+40.,c-1.25,90.,.26,2.,rb,db)*.17;
+    // soft body of the curtain
+    float lift=smoothstep(-.10,.12,h);
+    float b1=mix(.62,smoothstep(.22,.85,ra)*1.35,rays)*lift*exp(-hp*(5.2-2.6*ra*rays));
+    float b2=mix(.62,smoothstep(.22,.85,rb)*1.35,rays)*lift*exp(-hp*(4.2-2.2*rb*rays));
+    // streaks: swell in slowly from below and fade out slowly above, as if the light was stretched vertically
+    if(streaks>0.){
+      float calm=.88*streaks/(1.+a*a*.035);
+      if(d1>.004){float q=streak(a,da,60.,h,s1,l1);float g=smoothstep(-.36,.36,h/len+l1*.22);
+        b1=mix(b1,b1*.25+q*(.45+ra)*g*g*exp(-hp*(3.1-1.3*s1)/len)*.95,calm);}
+      if(d2>.004){float q=streak(a*.9+40.,db,150.,h,s2,l2);float g=smoothstep(-.36,.36,h/len+l2*.22);
+        b2=mix(b2,b2*.25+q*(.45+rb)*g*g*exp(-hp*(2.7-1.2*s2)/len)*.95,calm);}
+    }
+    float dens=(d1*b1+d2*b2)*far;
+    vec3 col=mix(cA,cB,smoothstep(.15,1.05,h));
+    col=mix(col,vec3(.75,1.,.85),.12*smoothstep(.7,1.3,d1)*smoothstep(.5,.0,h));
+    if(multi>0.){
+      // multicolour: the curtain glows much higher up and changes colour on the way
+      vec3 m=mix(mix(cA,cM,smoothstep(.04,.50,h)),cT,smoothstep(.34,.92,h))*(1.+1.1*smoothstep(.4,1.2,h));
+      col=mix(col,m,multi);
+      float w=exp(-da*da*3.2);
+      if(w>.01)dens+=multi*far*w*(.30+.95*n2(vec2(a*2.1+T.z,da*1.3+70.))*(.45+1.1*n2(vec2(a*6.-T.w,da*2.+77.))))*smoothstep(-.1,.55,h)*exp(-hp*.95)*.25;
+    }
+    sum+=col*dens*dh;
+  }
+  // wide faint haze around the curtains
+  vec2 p=r.xz*(1.15/up);float a=dot(p,dir),c=dot(p,nor)+D.z-.1-(n2(vec2(a*.36+T.x,3.))-.5)*1.15;
+  float haze=exp(-c*c/1.5)*(.4+.8*n2(vec2(a*.6-T.y,44.)))/(1.+a*a*.012);
+  sum=sum*11.+mix(cA,cB,.3)*haze*.07;
+  sum*=amt*smoothstep(.0,.16,r.y);
+  float L=max(max(sum.r,sum.g),max(sum.b,1e-4));                  // soft highlights that keep their hue
+  sum=mix(1.-exp(-sum),sum/L*(1.-exp(-L)),.65);
+  o=vec4(sqrt(sum)+dith()*q8/255.,1.);
+}`);
+
+// ---------- sky gradient + smooth (bicubic) upscale of the aurora
+const BIC=`
+uniform sampler2D A;uniform vec2 as;
+vec3 bic(vec2 uv){vec2 p=uv*as-.5,f=fract(p);p-=f;
+  vec2 w0=(1.-f)*(1.-f)*(1.-f)/6.,w1=(4.-6.*f*f+3.*f*f*f)/6.,w3=f*f*f/6.,w2=1.-w0-w1-w3;
+  vec2 s0=w0+w1,s1=w2+w3,a=(p-.5+w1/s0)/as,b=(p+1.5+w3/s1)/as;
+  return (texture(A,a).rgb*s0.x+texture(A,vec2(b.x,a.y)).rgb*s1.x)*s0.y+(texture(A,vec2(a.x,b.y)).rgb*s0.x+texture(A,b).rgb*s1.x)*s1.y;}`;
+const pSky=program(FSQ,`
+in vec2 v;out vec4 o;uniform vec3 sky,vig;uniform float asp,fade,va;
+${DITHER}${BIC}
+void main(){
+  vec3 a=bic(v);a*=a;
+  float g=smoothstep(1.15,.0,length((v-vec2(.45,.42))*vec2(1.05,1.25)));
+  vec3 s=sky*(.16+.75*g)+vec3(.0,.0015,.004);
+  s=s*(1.-a*.5)+a;
+  s=mix(s,vig,va*smoothstep(.28,1.,length(v-.5)*1.4142));     // edges blend into the vignette colour
+  o=vec4(pow(max(s*fade,0.),vec3(1./2.2))+dith()/255.,1.);
+}`);
+
+// ---------- stars
+const pStar=program(`
+layout(location=0)in vec4 s;layout(location=1)in vec3 tint;   // x y size brightness
+uniform float px,tw,t,amt,fade;out vec3 c;
+void main(){
+  gl_Position=vec4(s.xy*2.-1.,0,1);
+  float f=floor(60.+tint.z*340.)*6.2831853/600.,ph=tint.y*40.;
+  float w=1.+tw*(.55*sin(t*f+ph)+.35*sin(t*f*2.+ph*1.7));
+  gl_PointSize=max(2.,s.z*px*(1.+.12*(w-1.)));
+  c=mix(vec3(.62,.78,1.),vec3(1.,.93,.82),tint.x)*s.w*max(w,.05)*amt*fade*smoothstep(-.1,.25,s.y);
+}`,`in vec3 c;out vec4 o;void main(){vec2 p=gl_PointCoord*2.-1.;float d=dot(p,p);o=vec4(c*(exp(-d*7.)+.10*exp(-d*2.))*smoothstep(1.,.6,d),0);}`);
+
+// ---------- snow: instanced quads with real out-of-focus shapes from an atlas
+const pSnow=program(`
+layout(location=0)in vec4 a;layout(location=1)in vec4 b;      // x y radius alpha | angle squash shape blur
+uniform float asp;uniform sampler2D A;out vec2 uv;out vec4 c;uniform float fade;
+void main(){
+  vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
+  vec2 r=q*vec2(1.,b.y);float s=sin(b.x),k=cos(b.x);
+  r=mat2(k,s,-s,k)*r*a.z;
+  vec2 p=vec2(a.x/asp,a.y)+r/vec2(asp,1.);
+  gl_Position=vec4(p*2.-1.,0,1);
+  uv=(vec2(b.w,b.z)+(q*.5+.5)*.98+.01)/4.;
+  vec3 l=texture(A,clamp(vec2(a.x/asp,a.y),.02,.98)).rgb;     // flakes pick up a little aurora light
+  c=vec4(vec3(.70,.76,.80)+l*vec3(.25,.22,.22),a.w*fade);
+}`,`in vec2 uv;in vec4 c;out vec4 o;uniform sampler2D F;${DITHER}
+void main(){float m=texture(F,uv).r*c.a+dith()/200.*step(.004,texture(F,uv).r);m=max(m,0.);o=vec4(c.rgb*m,m*.8);}`);
+
+// ---------- film grain, same look as in Bokeh Lights: an "overlay" of noise, done purely with blending
+const pGrain=program(FSQ,`
+out vec4 o;uniform sampler2D N;uniform ivec2 go;uniform float gs,ga;
+void main(){float n=texelFetch(N,(ivec2(gl_FragCoord.xy/gs)+go)&255,0).r;o=vec4(vec3(2.*ga*n),1.-ga);}`);
+
+// tiling noise, 4 cell corners per texel
+{const N=256,h=new Uint8Array(N*N).map(()=>Math.random()*256),d=new Uint8Array(N*N*4);
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++){const o=(y*N+x)*4,x1=(x+1)&255,y1=(y+1)&255;d[o]=h[y*N+x];d[o+1]=h[y*N+x1];d[o+2]=h[y1*N+x];d[o+3]=h[y1*N+x1]}
+ gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,N,N,0,gl.RGBA,gl.UNSIGNED_BYTE,d);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)}
+
+// flake atlas: 4 blur columns x 4 shapes. An unfocused flake is a small clump of crystals
+// smeared by the round lens opening, so every cell is a clump of points drawn as soft discs.
+const CELL=128,flakeTex=gl.createTexture();
+let rs=7;const sr=()=>(rs=(rs*16807)%2147483647)/2147483647;   // fixed seed keeps the shapes stable
+function buildAtlas(){
+  rs=7;const N=CELL*4,d=new Uint8Array(N*N),b=S.blur/100;
+  for(let row=0;row<4;row++){
+    const pts=[];let x=0,y=0;
+    for(let i=0;i<16;i++){                                     // loose random clump
+      if(i%4===0){const w=sr()*6.28,q=.35+.65*sr();x=Math.cos(w)*q;y=Math.sin(w)*q}
+      x+=(sr()-.5)*.6;y+=(sr()-.5)*.6;
+      const l=Math.hypot(x,y);if(l>1){x/=l;y/=l}
+      pts.push([x,y,.4+sr()]);
+    }
+    for(let col=0;col<4;col++){
+      const disc=Math.min(.82,.50+col*.035+b*.24),spread=.97-disc,edge=.45+.55*b;
+      const f=new Float32Array(CELL*CELL);let mx=0;
+      for(let j=0;j<CELL;j++)for(let i=0;i<CELL;i++){
+        const u=(i+.5)/CELL*2-1,v=(j+.5)/CELL*2-1;let s=0;
+        for(const p of pts){const q=Math.hypot(u-p[0]*spread,v-p[1]*spread)/disc;
+          if(q<1){const e=Math.min(1,(1-q)/edge);s+=p[2]*e*e*(3-2*e)}}
+        f[j*CELL+i]=s;if(s>mx)mx=s;
+      }
+      for(let j=0;j<CELL;j++)for(let i=0;i<CELL;i++)d[(row*CELL+j)*N+col*CELL+i]=255*f[j*CELL+i]/mx;
+    }
+  }
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,flakeTex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,N,N,0,gl.RED,gl.UNSIGNED_BYTE,d);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,4);
+}
+
+// ---------- aurora render target
+let auroraT=1;                                                 // time since the aurora was last drawn
+// The aurora is averaged over its last updates, each with shifted sample positions. That removes the fine
+// pattern a single pass leaves behind. It needs a half-float target; without one, single passes are shown.
+const FLT=!!gl.getExtension('EXT_color_buffer_float');
+let passes=0;                                                  // updates since the last restart of the average
+const aTex=gl.createTexture(),aFbo=gl.createFramebuffer();let aw=0,ah=0,asp=1;
+function sizeTarget(){
+  ah=[0,200,320,480,720,1080][Math.round(S.quality)]||480;ah=Math.min(ah,Math.max(200,cv.height));auroraT=1;aw=Math.round(ah*Math.min(asp,4));
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,aTex);
+  gl.texImage2D(gl.TEXTURE_2D,0,FLT?gl.RGBA16F:gl.RGBA8,aw,ah,0,gl.RGBA,FLT?gl.HALF_FLOAT:gl.UNSIGNED_BYTE,null);passes=0;
+  for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,aFbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,aTex,0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+
+// ---------- star field
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const starVao=gl.createVertexArray(),starBuf=gl.createBuffer(),emptyVao=gl.createVertexArray();let starN=0;
+gl.bindVertexArray(starVao);gl.bindBuffer(gl.ARRAY_BUFFER,starBuf);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,4,gl.FLOAT,false,28,0);
+gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.FLOAT,false,28,16);
+function buildStars(){
+  const d=[],n=Math.round(900*asp*Math.max(0,S.stars)/100);
+  for(let i=0;i<n;i++){
+    const m=Math.pow(Math.random(),7);                         // few bright, many faint
+    d.push(Math.random(),Math.random(),2.6+m*6.5+Math.random()*.9,.13+Math.random()*.3+m*.75,Math.pow(Math.random(),1.5),Math.random(),Math.random());
+  }
+  starN=d.length/7;
+  gl.bindBuffer(gl.ARRAY_BUFFER,starBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(d),gl.STATIC_DRAW);
+}
+
+// ---------- snow simulation. Units: 1 = screen height. Levels go from far to near.
+const LEVELS=[ // count per screen height², radius, fall speed, opacity, blur column, drift
+  {n:80,r:.0042,v:.021,a:.50,b:0,d:.010},
+  {n:46,r:.0085,v:.031,a:.50,b:0,d:.016},
+  {n:21,r:.0165,v:.044,a:.50,b:1,d:.024},
+  {n:13,r:.0300,v:.060,a:.40,b:2,d:.034},
+  {n:6,r:.0540,v:.082,a:.26,b:3,d:.048},
+  {n:2.6,r:.0920,v:.108,a:.16,b:3,d:.064},
+].map(l=>({...l,f:[]}));
+const snowVao=gl.createVertexArray(),snowBuf=gl.createBuffer(),MAXF=6000,inst=new Float32Array(MAXF*8);
+gl.bindVertexArray(snowVao);gl.bindBuffer(gl.ARRAY_BUFFER,snowBuf);gl.bufferData(gl.ARRAY_BUFFER,inst.byteLength,gl.DYNAMIC_DRAW);
+for(const i of [0,1]){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,i*16);gl.vertexAttribDivisor(i,1)}
+gl.bindVertexArray(null);
+const flake=()=>({x:rnd(-.15,asp+.15),y:rnd(-.12,1.12),s:rnd(.65,1.4),v:rnd(.7,1.35),a:rnd(.45,1.15),
+  vx:rnd(-1,1),tx:rnd(-1,1),vt:rnd(0,4),fv:0,ph:rnd(0,6.28),sw:rnd(.35,1.1),
+  an:rnd(0,6.28),av:rnd(-.35,.35),q:rnd(0,6.28),qv:rnd(.2,.8),sh:Math.random()*4|0,on:0});
+let wind=0,windT=0,windNext=0;
+function stepSnow(dt){
+  const fall=S.fall/100,dr=S.drift/100,size=S.flakesize/100;
+  // shared breeze, changing direction every now and then
+  windNext-=dt;if(windNext<0){windT=rnd(-1,1);windNext=rnd(6,16)}
+  wind+=(windT-wind)*Math.min(1,dt*.22);
+  let k=0;
+  const tiny=Math.pow(Math.max(0,1-size),2);                   // small flakes: same light on less area = more opaque
+  for(const L of LEVELS){
+    const la=L.a+(1.15-L.a)*tiny;
+    const want=Math.round(L.n*asp*S.snow/100);
+    while(L.f.length<want)L.f.push(flake());
+    for(let i=L.f.length-1;i>=0;i--){
+      const f=L.f[i],m=L.r*size*1.6+.02;
+      f.on+=((i<want?1:-.2)-f.on)*Math.min(1,dt*1.1);
+      if(f.on<0){L.f.splice(i,1);continue}
+      // every flake picks its own random sideways direction and eases into it
+      f.vt-=dt;if(f.vt<0){f.tx=rnd(-1,1)*rnd(.4,1.5);f.vt=rnd(1.8,6)}
+      f.vx+=(f.tx-f.vx)*Math.min(1,dt*.55);
+      f.ph+=dt*f.sw;
+      f.x+=(f.vx*.85+Math.sin(f.ph)*.45+wind*1.15)*L.d*dr*dt;
+      f.y-=L.v*f.v*(1+.22*Math.sin(f.ph*1.3+f.q))*fall*dt;
+      f.an+=f.av*dt;f.q+=f.qv*dt*.6;
+      if(f.y<-m){f.y=1+m;f.x=rnd(-.1,asp+.1);f.sh=Math.random()*4|0}
+      if(f.x<-m-.12)f.x=asp+m+.1;else if(f.x>asp+m+.12)f.x=-m-.1;
+      if(k>=MAXF)continue;
+      const o=k++*8;
+      // never draw smaller than about 3 pixels across: tinier flakes get fainter instead, so they don't flicker
+      const R=L.r*f.s*size*1.25,Rm=1.7/cv.height,Rd=Math.max(R,Rm);
+      inst[o]=f.x;inst[o+1]=f.y;inst[o+2]=Rd;
+      inst[o+3]=Math.max(0,f.on)*la*f.a*S.flakebright/100*Math.sqrt(R/Rd);
+      inst[o+4]=f.an;inst[o+5]=.84+.16*Math.sin(f.q);inst[o+6]=f.sh;inst[o+7]=L.b;
+    }
+  }
+  return k;
+}
+
+// ============================================================ SIZE + LOOP
+function resize(){
+  const d=Math.min(devicePixelRatio||1,2),w=Math.max(1,innerWidth*d|0),h=Math.max(1,innerHeight*d|0);
+  if(cv.width===w&&cv.height===h&&aw)return;
+  const old=asp;cv.width=w;cv.height=h;asp=w/h;
+  for(const L of LEVELS)for(const f of L.f)f.x*=asp/old;
+  sizeTarget();buildStars();
+}
+const changed=k=>{ // what has to be rebuilt after a setting changes
+  if(k==='blur')buildAtlas();else if(k==='quality')sizeTarget();else if(k==='stars')buildStars();else if(k==='chance')rollMulti(1.5);
+};
+buildAtlas();resize();addEventListener('resize',resize);
+
+// every start gets its own aurora: from running away towards the horizon to spanning the sky sideways
+let D=[];
+function newAurora(){const q=Math.random(),w=.2+q*1.3;D=[Math.sin(w),Math.cos(w),.74+q*rnd(.25,1.15),Math.random()<.5?-1:1]}
+newAurora();
+let passN=0,multiNow=0,multiOn=0,multiT=0,multiV=.12;
+function rollMulti(v){multiOn=Math.random()*100<S.chance?1:0;multiT=rnd(90,240);multiV=v}
+rollMulti(1);multiNow=multiOn;
+let ta=rnd(0,400),ts=0,last=0,paused=false,fpsMax=0,debt=0,fade=0;
+const wrap=(x)=>x%256;                                         // noise repeats every 256: no drift of precision after days
+function frame(now){
+  requestAnimationFrame(frame);
+  const raw=(now-last)/1000;
+  if(fpsMax>0&&last){                                          // Wallpaper Engine FPS limit
+    debt+=raw;if(debt<1/fpsMax-.001){last=now;acc+=raw;return}
+    debt=Math.min(debt-1/fpsMax,1/fpsMax);
+  }
+  last=now;
+  const dt=Math.min(.1,raw+acc);acc=0;
+  if(paused)return;
+  draw(dt);
+}
+let acc=0,grainT=0,gx=0,gy=0;
+function draw(dt){
+  fade=Math.min(1,fade+dt/2);const fd=fade*fade*(3-2*fade);
+  ta+=dt*S.auroraspeed/100;ts=(ts+dt)%600;
+  // multicolour phases: every 1.5 to 4 minutes the dice are rolled again, and it fades over slowly
+  multiT-=dt;if(multiT<0)rollMulti(.12);
+  multiNow+=(multiOn-multiNow)*Math.min(1,dt*multiV);if(Math.abs(multiOn-multiNow)<.002)multiNow=multiOn;
+  const n=stepSnow(dt);
+  gl.disable(gl.BLEND);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,aTex);
+  // 1. aurora, small
+  let P=pAurora;gl.bindVertexArray(emptyVao);
+  auroraT+=dt;if(auroraT>1/32){auroraT=0;gl.useProgram(P.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,aFbo);gl.viewport(0,0,aw,ah);
+  gl.uniform1f(P.u.asp,asp);gl.uniform1f(P.u.amt,S.aurora/100);gl.uniform1f(P.u.rays,S.rays/100);gl.uniform1f(P.u.streaks,S.streaks/100);gl.uniform1f(P.u.fine,S.fine/100);gl.uniform1f(P.u.len,S.length/100);gl.uniform1f(P.u.multi,multiNow*S.multi/100);
+  gl.uniform3fv(P.u.cM,rgb(S.colmid));gl.uniform3fv(P.u.cT,rgb(S.colhigh));
+  gl.uniform4f(P.u.T,wrap(ta*.026),wrap(ta*.052),wrap(ta*.115),wrap(ta*.19));
+  gl.uniform3fv(P.u.cA,rgb(S.colmain));gl.uniform3fv(P.u.cB,rgb(S.coltop));
+  gl.uniform4fv(P.u.D,D);gl.uniform1i(P.u.N,2);gl.uniform1i(P.u.steps,[0,28,40,60,84,112][Math.round(S.quality)]||60);
+  gl.uniform1f(P.u.jit,FLT?(passN=(passN+1)%987)*.61803399%1:0);gl.uniform1f(P.u.q8,FLT?0:1);
+  if(FLT&&passes>0){gl.enable(gl.BLEND);gl.blendColor(0,0,0,Math.max(1/(passes+1),.10*Math.max(1,S.auroraspeed/150)));gl.blendFunc(gl.CONSTANT_ALPHA,gl.ONE_MINUS_CONSTANT_ALPHA)}
+  passes++;
+  gl.bindTexture(gl.TEXTURE_2D,null);gl.drawArrays(gl.TRIANGLES,0,3);gl.bindTexture(gl.TEXTURE_2D,aTex);gl.disable(gl.BLEND)}
+  // 2. sky + aurora, full size
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);
+  P=pSky;gl.useProgram(P.p);gl.uniform1i(P.u.A,0);gl.uniform2f(P.u.as,aw,ah);gl.uniform3fv(P.u.sky,rgb(S.colsky));gl.uniform3fv(P.u.vig,rgb(S.colvig));gl.uniform1f(P.u.va,S.vignette/100);gl.uniform1f(P.u.fade,fd);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  // 3. stars
+  gl.enable(gl.BLEND);
+  if(starN){gl.blendFunc(gl.ONE,gl.ONE);P=pStar;gl.useProgram(P.p);gl.bindVertexArray(starVao);
+    gl.uniform1f(P.u.px,cv.height/1080);gl.uniform1f(P.u.tw,S.twinkle/100);gl.uniform1f(P.u.t,ts);gl.uniform1f(P.u.amt,S.starbright/100);gl.uniform1f(P.u.fade,fd);
+    gl.drawArrays(gl.POINTS,0,starN)}
+  // 4. snow, far to near
+  if(n){gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);P=pSnow;gl.useProgram(P.p);gl.bindVertexArray(snowVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER,snowBuf);gl.bufferSubData(gl.ARRAY_BUFFER,0,inst,0,n*8);
+    gl.uniform1f(P.u.asp,asp);gl.uniform1i(P.u.A,0);gl.uniform1i(P.u.F,1);gl.uniform1f(P.u.fade,fd);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,n)}
+  // 5. grain, refreshed about 24 times a second
+  if(S.grain>0){
+    grainT+=dt;if(grainT>1/24){grainT=0;gx=Math.random()*256|0;gy=Math.random()*256|0}
+    gl.enable(gl.BLEND);gl.blendFunc(gl.DST_COLOR,gl.SRC_ALPHA);P=pGrain;gl.useProgram(P.p);gl.bindVertexArray(emptyVao);
+    gl.uniform1i(P.u.N,2);gl.uniform2i(P.u.go,gx,gy);gl.uniform1f(P.u.ga,S.grain/100*.5);
+    gl.uniform1f(P.u.gs,Math.max(1,S.grainsize*Math.min(devicePixelRatio||1,2)*.75));
+    gl.drawArrays(gl.TRIANGLES,0,3)}
+  gl.bindVertexArray(null);
+}
+last=performance.now();requestAnimationFrame(frame);
+
+// ============================================================ WALLPAPER ENGINE
+window.wallpaperPropertyListener={
+  applyUserProperties(p){
+    IN_WE=true;document.body.classList.add('we');
+    for(const [k,,a,b] of DEFS)if(p[k]&&isFinite(+p[k].value)){const v=Math.min(b,Math.max(a,+p[k].value));if(v!==S[k]){S[k]=v;changed(k)}}
+    for(const k in COLS)if(p[k]){                              // "r g b", each 0..1
+      const c=String(p[k].value).split(' ').map(Number);
+      if(c.length===3&&c.every(isFinite))S[k]='#'+c.map(x=>Math.round(Math.min(1,Math.max(0,x))*255).toString(16).padStart(2,'0')).join('');
+    }
+  },
+  applyGeneralProperties(p){if(p.fps)fpsMax=+p.fps||0},
+  setPaused(x){paused=!!x}
+};
+if(IN_WE)document.body.classList.add('we');
+
+// ============================================================ PANEL (browser only)
+$('sliders').innerHTML=DEFS.map(([k,l,a,b])=>`<div class="row"><label for="s-${k}">${l}</label><input id="s-${k}" type="range" min="${a}" max="${b}" step="1"><output id="o-${k}"></output></div>`).join('');
+const sync=()=>{DEFS.forEach(([k])=>{$('s-'+k).value=S[k];$('o-'+k).textContent=S[k]});for(const k in COLS)$('c-'+k).value=S[k]};
+sync();
+DEFS.forEach(([k])=>$('s-'+k).addEventListener('input',e=>{S[k]=+e.target.value;$('o-'+k).textContent=S[k];changed(k);save()}));
+for(const k in COLS)$('c-'+k).addEventListener('input',e=>{S[k]=e.target.value;save()});
+$('sky').addEventListener('click',()=>{newAurora();rollMulti(1);multiNow=multiOn;ta=rnd(0,400);buildStars();fade=0;passes=0;paused=false});
+$('reset').addEventListener('click',()=>{Object.assign(S,COLS);DEFS.forEach(([k,,,,d])=>S[k]=d);slow();['blur','quality','stars','chance'].forEach(changed);sync();try{localStorage.removeItem(KEY)}catch(e){}});
+function toggleFs(){if(IN_WE)return;try{(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()).catch(()=>{})}catch(e){}}
+$('fs').addEventListener('click',toggleFs);cv.addEventListener('dblclick',toggleFs);
+document.addEventListener('fullscreenchange',()=>{$('fs').textContent=document.fullscreenElement?'Exit Fullscreen':'Fullscreen'});
+addEventListener('keydown',e=>{
+  if(IN_WE||e.ctrlKey||e.metaKey||e.altKey)return;
+  const k=e.key.toLowerCase();
+  if(k==='f')toggleFs();else if(k==='h')document.body.classList.toggle('hidden');
+  else if(k===' '&&e.target.tagName!=='BUTTON'&&e.target.type!=='color'){paused=!paused;e.preventDefault()}
+  wake();
+});
+let idleT;
+function wake(){if(IN_WE)return;document.body.classList.remove('idle');clearTimeout(idleT);
+  idleT=setTimeout(()=>{const p=$('panel');if(!p.matches(':hover')&&!p.contains(document.activeElement))document.body.classList.add('idle');else wake()},2500)}
+$('panel').addEventListener('pointerup',()=>setTimeout(()=>{const a=document.activeElement;if(a&&a.type!=='color')a.blur()},0));
+addEventListener('mousemove',wake);addEventListener('touchstart',wake,{passive:true});wake();
+}
+</script>
+</body>
+</html>

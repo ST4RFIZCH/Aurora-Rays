@@ -16,8 +16,6 @@ Open the page and press **F** (or double-click) for fullscreen.
 
 The control panel hides by itself after a few seconds without mouse movement.
 
-Every start creates a new sky: a new direction and shape for the aurora and a new star field.
-
 ## Settings
 
 **Aurora**

@@ -1,6 +1,6 @@
 # Aurora Rays
 
-animated wallpaper: a glowing aurora with fine light rays, softly falling snow and twinkling stars over a winter night sky
+animated wallpaper: a starry night sky with dancing aurorae and gently falling snow
 
 ![Aurora Rays](preview.jpg)
 

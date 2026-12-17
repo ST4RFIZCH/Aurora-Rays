@@ -53,4 +53,6 @@ The control panel hides by itself after a few seconds without mouse movement.
 
 Settings are remembered in your browser.
 
-Everything is in a single `index.html` with no dependencies, so it also works offline when opened directly from disk. It needs WebGL 2, which every current browser supports.
+Everything is in a single `index.html` with no dependencies, so it also works offline when opened directly from disk.
+
+It needs WebGL 2, which every current browser supports.
